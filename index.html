@@ -268,10 +268,6 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
 #gate-load { color: var(--muted); font-weight: 600; padding: 12px 0; }
 .rep-grid { display: grid; gap: 12px; }
 .input-wrap input[type="month"] { padding-right: 14px; }
-.exprow { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
-.exprow b { display: block; font-size: .92rem; }
-.exprow span { font-size: .78rem; color: var(--muted); }
-.exprow .btn.mini { height: 36px; }
 
 /* floating glass tab bar */
 .tabs { left: 50%; right: auto; transform: translateX(-50%); width: calc(100% - 24px); max-width: 496px; bottom: calc(10px + env(safe-area-inset-bottom)); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 28px; padding: 6px 8px;
@@ -455,6 +451,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
 
     <section class="card">
       <h2><span class="em">🧾</span> Expenses <small id="exp-day">Today</small></h2>
+      <div class="hint" id="exp-edit-note" hidden></div>
       <div class="field">
         <label for="f-rent"><span class="em">🏠</span> Rent (KSh)</label>
         <div class="input-wrap"><input id="f-rent" inputmode="decimal" placeholder="0" autocomplete="off"></div>
@@ -468,7 +465,6 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
         <div class="input-wrap"><input id="f-pap" inputmode="decimal" placeholder="0" autocomplete="off"></div>
       </div>
       <div class="hint"><span><span class="em">🗓️</span> Spent this month</span><b id="exp-month">0</b></div>
-      <div class="list" id="exp-list"></div>
       <button class="btn" id="save-exp" type="button"><span class="em">🧾</span> Save expenses</button>
     </section>
     <h3 class="sect"><span class="em">📒</span> Cash book</h3>
@@ -711,6 +707,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     $("p-day").textContent = when + (c.open ? " · so far" : "");
     $("day-sub").textContent = (isToday ? "Today" : (key === todayKey() ? "Editing today's totals" : "Editing a past day")) + (c.open ? " · day open" : "");
     $("back-today").hidden = isToday;
+    $("exp-edit-note").hidden = isToday; $("exp-edit-note").textContent = "Editing " + dayLabel(key) + ". These are that day's totals. Change an amount (0 clears it), then tap Save expenses.";
     $("mode-pill").hidden = !saved; $("mode-pill").textContent = "Saved";
     $("save").hidden = live; $("edit-today").hidden = !(live && saved);
     $("save").innerHTML = '<span class="em">💾</span>Update day';
@@ -755,7 +752,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   function doSave(message, need) {
     var key = curKey(), live = !editingKey, d = clean(formData()), cs = carriesFor(key), m, c;
     function stop(msg, el) { toast(msg); if (el) el.focus(); }
-    if (need === "exp" && d.rent + d.elec + d.papers <= 0) return stop("Type an amount first.", F.rent);
+    if (need === "exp" && live && d.rent + d.elec + d.papers <= 0) return stop("Type an amount first.", F.rent);
     if (need === "egg" && d.eggIn <= 0) return stop("Type the trays in first.", F.egIn);
     if (need === "egg" && d.eggBuy <= 0) return stop("Add the egg buying price first.", F.egBuy);
     if (need === "eggSold" && d.eggSold <= 0) return stop("Type the trays sold first.", F.egSold);
@@ -831,10 +828,6 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     var ym = todayKey().slice(0, 7), spent = 0;
     days.forEach(function (d) { if (d.key.slice(0, 7) === ym) spent += d.c.costs; });
     $("exp-month").textContent = ksh(spent);
-    var el = $("exp-list");
-    el.innerHTML = days.filter(function (d) { return d.key.slice(0, 7) === ym && d.c.costs > 0; }).reverse().map(function (d) {
-      return '<div class="exprow"><div><b>' + dayLabel(d.key) + ' · ' + ksh(d.c.costs) + '</b><span>Rent ' + money(d.e.rent) + ' · Electricity ' + money(d.e.elec) + ' · Papers ' + money(d.e.papers) + '</span></div><button class="btn mini ghost" type="button" data-key="' + d.key + '">Clear</button></div>';
-    }).join("");
         var lg = $("open-log");
     lg.innerHTML = openLog.length ? openLog.slice().reverse().slice(0, 20).map(function (x) {
       var d = new Date(x.t), when = isNaN(d) ? "" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) + ", " + d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -995,18 +988,6 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     if (t !== lastToday) { lastToday = t; if (!editingKey) loadDate(); renderAll(); }
   }, 30000);
 
-
-  var clrKey = null, clrTimer = null;
-  function clrReset() { clearTimeout(clrTimer); clrKey = null; renderWallet(); }
-  $("exp-list").addEventListener("click", function (ev) {
-    var b = ev.target.closest("button"); if (!b) return;
-    var key = b.getAttribute("data-key");
-    if (clrKey !== key) { clrKey = key; b.textContent = "Tap again"; b.classList.add("armed"); clearTimeout(clrTimer); clrTimer = setTimeout(clrReset, 4000); return; }
-    clearTimeout(clrTimer); clrKey = null;
-    var e = entries[key]; if (!e) return;
-    var m = clean(e); m.rent = 0; m.elec = 0; m.papers = 0; m = clean(m);
-    persist(key, m).then(function () { entries[key] = m; renderAll(); toast("Expenses cleared for " + dayLabel(key)); });
-  });
 
   /* ---------- Reports (Excel) ---------- */
   var rep = { mode: "month" };
