@@ -933,7 +933,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       list.innerHTML = ""; $("hist-more").hidden = true; $("hist-title").hidden = true; return;
     }
     $("hist-title").hidden = false;
-    var m = hist.metric, items = [], total = 0, active = 0;
+    var m = hist.metric, items = [], total = 0, active = 0, bfShown = false;
     buckets(hist.period).forEach(function (b) {
       var a = 0, bb = 0, has = false;
       all.forEach(function (d) {
@@ -945,6 +945,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
         else if (m === "eggs") a += d.e.eggSold;
         else { a += Math.max(0, d.c.fresh); bb += Math.max(0, d.c.lala); }
       });
+      if (m === "profit" && hist.period !== "day" && PERIOD_FROM >= b.s && PERIOD_FROM <= b.e) { a += PROFIT_BF; has = true; bfShown = true; }
       if (has) active++;
       total += a + bb;
       items.push({ a: a, b: bb, label: b.label, cls: m === "costs" ? "exp" : m === "eggs" ? "egg" : "fresh" });
@@ -957,6 +958,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       '<div class="bigfig ' + (m === "profit" ? sgn(total) : "") + '">' + fmt(total) + '</div>';
     if (m === "litres") h += '<div class="legend"><span class="a"><i></i>Fresh</span><span class="b"><i></i>Maziwa lala</span></div>';
     h += bars(items);
+    if (bfShown) h += '<div class="hint"><span>Includes ' + ksh(PROFIT_BF) + ' profit brought forward</span></div>';
     h += '<div class="hint"><span>Average per ' + unit + ' with sales</span><b>' + (active ? fmt(total / active) : "-") + '</b></div>';
     box.innerHTML = h;
 
