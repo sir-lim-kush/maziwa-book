@@ -268,6 +268,12 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
 #gate-load { color: var(--muted); font-weight: 600; padding: 12px 0; }
 .rep-grid { display: grid; gap: 12px; }
 .input-wrap input[type="month"] { padding-right: 14px; }
+.act { display: grid; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.act b { font-size: .9rem; }
+.act span { font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+.cashres { border-radius: 12px; padding: 10px 12px; font-weight: 700; }
+.cashres.ok { background: color-mix(in srgb, var(--good) 16%, var(--surface)); color: var(--good); }
+.cashres.bad { background: var(--bad-tint); color: var(--bad); }
 
 /* floating glass tab bar */
 .tabs { left: 50%; right: auto; transform: translateX(-50%); width: calc(100% - 24px); max-width: 496px; bottom: calc(10px + env(safe-area-inset-bottom)); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 28px; padding: 6px 8px;
@@ -385,6 +391,8 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     <div class="actions">
       <button class="btn" id="save" type="button" hidden>Update day</button>
       <button class="btn soft" id="edit-today" type="button" hidden><span class="em">✏️</span> Edit today's totals</button>
+      <button class="btn soft" id="undo-last" type="button" hidden></button>
+      <button class="btn soft" id="share-wa" type="button" hidden><span class="em">📤</span> Share today's summary</button>
     </div>
 
     <section class="card" id="hist-card">
@@ -470,6 +478,14 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       <div class="hint"><span><span class="em">🗓️</span> Spent this month</span><b id="exp-month">0</b></div>
       <button class="btn" id="save-exp" type="button"><span class="em">🧾</span> Save expenses</button>
     </section>
+    <section class="card">
+      <h2><span class="em">🧮</span> Cash check</h2>
+      <div class="hint"><span>Count the cash and mobile money you really have, then compare it with the wallet.</span></div>
+      <div class="field"><label for="f-cash">Cash counted (KSh)</label><div class="input-wrap"><input id="f-cash" inputmode="decimal" placeholder="0" autocomplete="off"></div></div>
+      <button class="btn" id="cash-check" type="button">Check</button>
+      <div id="cash-result"></div>
+      <div class="list" id="cash-list"></div>
+    </section>
     <h3 class="sect"><span class="em">📒</span> Cash book</h3>
     <div class="list" id="cashbook"></div>
   </main>
@@ -493,6 +509,15 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
         <div class="stat"><span><span class="em">🧾</span> Expenses</span><b id="rp-exp">0</b></div>
       </div>
       <button class="btn" id="rep-dl" type="button"><span class="em">📥</span> Download Excel</button>
+    </section>
+    <section class="card">
+      <h2><span class="em">🕘</span> Recent activity</h2>
+      <div class="list" id="activity"></div>
+    </section>
+    <section class="card">
+      <h2><span class="em">💾</span> Backup</h2>
+      <div class="hint"><span>Downloads every record, including days hidden by the fresh start, and the starting balance history.</span></div>
+      <button class="btn soft" id="bk-dl" type="button"><span class="em">📥</span> Download all records</button>
     </section>
     <section class="card">
       <h2><span class="em">👤</span> Account</h2>
@@ -541,7 +566,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   var entries = {};            // dateKey -> saved day
   var opening = 0;             // starting wallet balance
   var openLog = [];            // history of starting balance changes: {t, to, from}
-  var store = null, wdoc = null;
+  var store = null, wdoc = null, me = "", checks = [], warnSig = null, undoKey = null, undoTimer = null;
   var editingKey = null;       // null = today (automatic)
   var hist = { metric: "profit", period: "day", more: 7, open: true };
   var armed = false, armTimer = null, lastToday = "";
@@ -717,6 +742,10 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     $("exp-edit-note").hidden = isToday; $("exp-edit-note").textContent = "Editing " + dayLabel(key) + ". These are that day's totals. Change an amount (0 clears it), then tap Save expenses.";
     $("mode-pill").hidden = !saved; $("mode-pill").textContent = "Saved";
     $("save").hidden = live; $("edit-today").hidden = !(live && saved);
+    var rawD = entries[key], lgD = rawD && Array.isArray(rawD.log) ? rawD.log : [];
+    $("undo-last").hidden = !(live && lgD.length);
+    if (lgD.length && undoKey !== key) $("undo-last").innerHTML = '<span class="em">↩️</span> Undo: ' + esc(lgD[lgD.length - 1].what);
+    $("share-wa").hidden = !(live && saved);
     $("save").innerHTML = '<span class="em">💾</span>Update day';
     $("carry").textContent = litres(cs.m);
     $("carry-out").textContent = litres(Math.max(0, c.out)); $("lala-left").textContent = litres(Math.max(0, c.lalaOut));
@@ -783,7 +812,21 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     if ((need === "lalaSold") && d.lalaPrice <= 0) return stop("Add the lala price first.", F.lprice);
     if (!need && d.milkIn === 0 && d.soldAm === 0 && d.soldPm === 0 && d.lala === 0 && d.eggIn === 0 && d.eggSold === 0 && d.rent + d.elec + d.papers === 0) return stop("Add the milk in first.", F.am);
     if (live && !need) return stop("Use the Record buttons.");
+    if (live) {
+      var sb = savedBase(key), wk = null;
+      if (need === "amSold") wk = [d.sellAm, sb.inAm > 0 ? sb.buyAm : d.buyAm, "Morning milk"];
+      if (need === "pmSold") wk = [d.sellPm, sb.inPm > 0 ? sb.buyPm : d.buyPm, "Evening milk"];
+      if (need === "lalaSold") wk = [d.lalaPrice, sb.buy || d.buy, "Lala"];
+      if (need === "eggSold") wk = [d.eggSell, sb.eggIn > 0 ? sb.eggBuy : d.eggBuy, "Eggs"];
+      if (wk && wk[1] > 0 && wk[0] < wk[1]) {
+        var sig = need + ":" + wk[0] + ":" + wk[1];
+        if (warnSig !== sig) { warnSig = sig; return stop(wk[2] + " sells at KSh " + money(wk[0]) + ", below the cost KSh " + money(wk[1]) + ". Tap again to confirm."); }
+      }
+      warnSig = null;
+    }
     m = live ? mergeDay(savedBase(key), d, need) : d; c = calc(m, cs.m, cs.g, cs.l);
+    var raw0 = entries[key];
+    m.log = (raw0 && Array.isArray(raw0.log) ? raw0.log : []).concat([{ t: Date.now(), by: me, what: labelFor(need, d, live), prev: raw0 ? savedBase(key) : null }]).slice(-10);
     if (c.stock < -0.0001 || c.out < -0.0001) return stop("Milk sold and lala are more than the milk you had. Check the litres.");
     if (c.eggOut < -0.0001) return stop("Check the egg trays first.");
     if (c.lalaOut < -0.0001) return stop("Lala sold is more than the lala you have.");
@@ -809,7 +852,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   $("recs-am").addEventListener("click", function () { doSave("Morning sales recorded", "amSold"); });
   $("recs-pm").addEventListener("click", function () { doSave("Evening sales recorded", "pmSold"); });
 
-  function disarm() {}
+  function disarm() { warnSig = null; }
   $("edit-today").addEventListener("click", function () { editingKey = todayKey(); loadDate(); });
 
   /* ---------- shared bits ---------- */
@@ -981,7 +1024,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   $("hist-more").addEventListener("click", function () { hist.more += 10; renderHistory(); });
 
   /* ---------- tabs + chips ---------- */
-  function renderAll() { refreshForm(); renderWallet(); renderHistory(); renderReports(); }
+  function renderAll() { refreshForm(); renderWallet(); renderHistory(); renderReports(); renderActivity(); renderChecks(); }
   function showTab(name) {
     ["today", "wallet", "reports"].forEach(function (t) { $("view-" + t).hidden = t !== name; });
     document.querySelectorAll(".tab").forEach(function (b) { b.setAttribute("aria-selected", b.getAttribute("data-tab") === name ? "true" : "false"); });
@@ -999,6 +1042,75 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     if (t !== lastToday) { lastToday = t; if (!editingKey) loadDate(); renderAll(); }
   }, 30000);
 
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function labelFor(need, d, live) {
+    var L = { am: ["Morning milk in", d.inAm, " L"], pm: ["Evening milk in", d.inPm, " L"], amSold: ["Morning milk sold", d.soldAm, " L"], pmSold: ["Evening milk sold", d.soldPm, " L"],
+      lala: ["Lala made", d.lala, " L"], lalaSold: ["Lala sold", d.lalaSold, " L"], egg: ["Egg trays in", d.eggIn, " trays"], eggSold: ["Egg trays sold", d.eggSold, " trays"],
+      exp: ["Expenses", d.rent + d.elec + d.papers, " KSh"] }[need];
+    return live && L ? L[0] + " +" + (Math.round(L[1] * 100) / 100) + L[2] : "Edited the day";
+  }
+  function timeLabel(t) { return new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); }
+  $("undo-last").addEventListener("click", function () {
+    var key = todayKey(), raw = entries[key];
+    if (!raw || !Array.isArray(raw.log) || !raw.log.length) return;
+    if (undoKey !== key) {
+      undoKey = key; $("undo-last").innerHTML = "Tap again to undo"; clearTimeout(undoTimer);
+      undoTimer = setTimeout(function () { undoKey = null; refreshForm(); }, 4000); return;
+    }
+    clearTimeout(undoTimer); undoKey = null;
+    var last = raw.log[raw.log.length - 1], rest = raw.log.slice(0, -1);
+    if (!last.prev) { remove(key).then(function () { delete entries[key]; loadDate(); renderAll(); toast("Undone: " + last.what); }); return; }
+    var m = {}; for (var k in last.prev) m[k] = last.prev[k]; m.log = rest;
+    persist(key, m).then(function () { entries[key] = m; renderAll(); toast("Undone: " + last.what); });
+  });
+  $("share-wa").addEventListener("click", function () {
+    var key = todayKey(), cs = carriesFor(key), e = savedBase(key), c = calc(e, cs.m, cs.g, cs.l);
+    var lines = ["🥛 Maziwa Book · " + dayLabel(key), "Milk in: " + litres(e.milkIn), "Fresh sold: " + litres(Math.max(0, c.fresh)),
+      "Lala made: " + litres(e.lala) + " · sold: " + litres(c.lala), "Charity: " + litres(c.charity || 0), "Left over: " + litres(Math.max(0, c.out)),
+      "Egg trays in " + trays(e.eggIn) + " · sold " + trays(e.eggSold) + " · left " + trays(Math.max(0, c.eggOut)),
+      "Collected: " + ksh(c.coll), "Bought: " + ksh(c.paid), "Expenses: " + ksh(c.costs), "Profit today: " + ksh(c.profit)];
+    window.open("https://wa.me/?text=" + encodeURIComponent(lines.join("\n")), "_blank");
+  });
+  function walletBalance() { var b = opening; allDays().forEach(function (d) { b += d.c.cash; }); return b; }
+  function renderChecks() {
+    var el = $("cash-list"); if (!el) return;
+    el.innerHTML = checks.slice(-5).reverse().map(function (c) {
+      var df = c.counted - c.expected;
+      return '<div class="act"><b>' + timeLabel(c.t) + ' · counted ' + ksh(c.counted) + '</b><span>Wallet said ' + ksh(c.expected) + ' · ' + (Math.abs(df) < 0.5 ? "balanced" : df < 0 ? "short by " + ksh(-df) : "extra " + ksh(df)) + (c.by ? " · " + esc(c.by) : "") + '</span></div>';
+    }).join("");
+  }
+  $("cash-check").addEventListener("click", function () {
+    var raw = $("f-cash").value; if (String(raw).trim() === "") { toast("Type the cash you counted first."); return; }
+    var counted = num(raw), expected = Math.round(walletBalance()), df = counted - expected, r = $("cash-result");
+    r.className = "cashres " + (Math.abs(df) < 0.5 ? "ok" : "bad");
+    r.textContent = Math.abs(df) < 0.5 ? "Balanced. The wallet matches your cash." : df < 0 ? "Short by " + ksh(-df) + ". The wallet says " + ksh(expected) + "." : "Extra " + ksh(df) + ". The wallet says " + ksh(expected) + ".";
+    checks = checks.concat([{ t: Date.now(), counted: counted, expected: expected, by: me }]).slice(-30);
+    if (wdoc) wdoc.set({ checks: checks }); $("f-cash").value = ""; renderChecks();
+  });
+  function renderActivity() {
+    var el = $("activity"); if (!el) return;
+    var items = [];
+    Object.keys(entries).forEach(function (k) { var lg = entries[k] && entries[k].log; if (Array.isArray(lg)) lg.forEach(function (x) { items.push({ t: x.t, by: x.by, what: x.what, key: k }); }); });
+    items.sort(function (a, b) { return b.t - a.t; });
+    el.innerHTML = items.length ? items.slice(0, 15).map(function (x) { return '<div class="act"><b>' + esc(x.what) + '</b><span>' + timeLabel(x.t) + (x.by ? " · " + esc(x.by) : "") + '</span></div>'; }).join("") : '<div class="hint"><span>Nothing recorded yet.</span></div>';
+  }
+  $("bk-dl").addEventListener("click", function () {
+    var X = window.XLSX; if (!X) { toast("Excel tool did not load. Check the internet and reload."); return; }
+    var head = ["Date", "Milk in morning (L)", "Buy morning", "Sell morning", "Sold morning (L)", "Milk in evening (L)", "Buy evening", "Sell evening", "Sold evening (L)", "Lala made (L)", "Lala sold (L)", "Lala price", "Egg trays in", "Egg buy", "Egg sell", "Egg trays sold", "Rent", "Electricity", "Papers", "Charity (L)"];
+    var rows = [head];
+    Object.keys(entries).filter(function (k) { return KEY.test(k); }).sort().forEach(function (k) {
+      var e = clean(entries[k], k);
+      rows.push([k, e.inAm, e.buyAm, e.sellAm, e.soldAm, e.inPm, e.buyPm, e.sellPm, e.soldPm, e.lala, e.lalaLegacy ? e.lala : e.lalaSold, e.lalaPrice, e.eggIn, e.eggBuy, e.eggSell, e.eggSold, e.rent, e.elec, e.papers, e.charity]);
+    });
+    if (rows.length === 1) { toast("No records to back up yet."); return; }
+    var wb = X.utils.book_new();
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(rows), "All days");
+    var ob = [["When", "From", "To"]].concat(openLog.map(function (l) { return [l.t, l.from, l.to]; }));
+    ob.push([], ["Starting balance now", opening]);
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(ob), "Starting balance");
+    try { X.writeFile(wb, "Maziwa-Backup-" + todayKey() + ".xlsx"); toast("Backup downloaded"); } catch (e) { toast("Could not make the file."); }
+  });
 
   /* ---------- Reports (Excel) ---------- */
   var rep = { mode: "month" };
@@ -1134,14 +1246,14 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     if (which === "load" && msg) $("gate-load").textContent = msg;
   }
   function saveErr(err) { var c = err && err.code || ""; toast(c === "permission-denied" ? "Not allowed to save (rules). Code: permission-denied" : "Could not save online. Code: " + (c || "unknown")); setSync("Not saving online", false); }
-  function fast(ref) {   // write straight away, the app does not wait for the network
-    return { set: function (d) { ref.set(d).catch(saveErr); return Promise.resolve(); }, delete: function () { ref.delete().catch(saveErr); return Promise.resolve(); } };
+  function fast(ref, merge) {   // write straight away, the app does not wait for the network
+    return { set: function (d) { (merge ? ref.set(d, { merge: true }) : ref.set(d)).catch(saveErr); return Promise.resolve(); }, delete: function () { ref.delete().catch(saveErr); return Promise.resolve(); } };
   }
   function startSession(user) {
     var first = true;
-    document.body.classList.remove("locked"); $("acct").textContent = user.email || "";
+    document.body.classList.remove("locked"); $("acct").textContent = user.email || ""; me = user.email || "";
     store = { doc: function (k) { return fast(fbDb.collection("days").doc(k)); } };
-    wdoc = fast(fbDb.doc("settings/wallet"));
+    wdoc = fast(fbDb.doc("settings/wallet"), true);
     setSync("Connecting…", false);
     unsubs.push(fbDb.collection("days").onSnapshot({ includeMetadataChanges: true }, function (snap) {
       var m = {};
@@ -1153,13 +1265,13 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       renderAll();
     }, function (err) { var c = err && err.code || "unknown"; setSync(c === "permission-denied" ? "No access" : "Not connected", false); toast("Online error: " + c); }));
     unsubs.push(fbDb.doc("settings/wallet").onSnapshot(function (snap) {
-      var wd = snap.exists ? (snap.data() || {}) : {}; opening = num(wd.opening); openLog = Array.isArray(wd.log) ? wd.log : [];
-      renderWallet(); renderReports();
+      var wd = snap.exists ? (snap.data() || {}) : {}; opening = num(wd.opening); openLog = Array.isArray(wd.log) ? wd.log : []; checks = Array.isArray(wd.checks) ? wd.checks : [];
+      renderWallet(); renderReports(); renderChecks();
     }, function () {}));
   }
   function endSession() {
     unsubs.forEach(function (u) { try { u(); } catch (e) {} }); unsubs = [];
-    store = null; wdoc = null; entries = {}; opening = 0; openLog = []; editingKey = null;
+    store = null; wdoc = null; checks = []; me = ""; entries = {}; opening = 0; openLog = []; editingKey = null;
     document.body.classList.add("locked"); showTab("today"); gateShow("form"); renderAll();
   }
   $("login").addEventListener("submit", function (ev) {
