@@ -444,6 +444,8 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
         <div class="stat"><span><span class="em">💵</span> Money collected</span><b id="p-coll">0</b></div>
         <div class="stat"><span><span class="em">🧾</span>Expenses</span><b id="p-exp">0</b></div>
       </div>
+      <div class="hint"><span><span class="em">📥</span> Profit brought forward</span><b id="p-bf">KSh 0</b></div>
+      <div class="hint"><span><span class="em">🧮</span> Total profit since fresh start</span><b id="p-total">KSh 0</b></div>
     </section>
     <div class="grid2">
       <div class="stat"><span><span class="em">🥛</span> Milk stock</span><b id="w-stock">0 L</b></div>
@@ -494,6 +496,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     </section>
     <section class="card">
       <h2><span class="em">👤</span> Account</h2>
+      <div class="hint"><span>Fresh start from 3 Dec 2026. Earlier records are kept safely but hidden.</span></div>
       <div class="hint"><span>Signed in as</span><b id="acct" style="overflow-wrap:anywhere;text-align:right"></b></div>
       <button class="btn ghost" id="signout" type="button">Sign out</button>
     </section>
@@ -563,6 +566,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     var n = (a > 0 ? 1 : 0) + (b > 0 ? 1 : 0);
     return n ? (a + b) / n : 0;
   }
+  var PERIOD_FROM = "2026-12-03", PROFIT_BF = 600;   // fresh start: older records are hidden (kept in Firebase); 600 profit is brought forward
   var CHARITY_L = 0.75, CHARITY_FROM = "2026-12-03";   // litres given to charity each day, counted from this date
   function clean(o, key) {
     var chDef = (key && key >= CHARITY_FROM) ? CHARITY_L : 0;
@@ -581,7 +585,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   function curKey() { return editingKey || todayKey(); }
 
   /* ---------- the maths ---------- */
-  function sortedKeys() { return Object.keys(entries).filter(function (k) { return KEY.test(k); }).sort(); }
+  function sortedKeys() { return Object.keys(entries).filter(function (k) { return KEY.test(k) && k >= PERIOD_FROM; }).sort(); }
   function calc(e, carry, eCarry, lCarry) {
     lCarry = lCarry || 0;
     var lsq = e.lalaLegacy ? e.lala : e.lalaSold;
@@ -728,6 +732,8 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     $("egg-left").textContent = trays(left);
     // Wallet shows the money for the same day
     $("p-profit").textContent = ksh(c.profit); $("p-profit").className = "bigfig " + sgn(c.profit);
+    var tp = PROFIT_BF; allDays().forEach(function (d) { tp += d.c.profit; });
+    $("p-bf").textContent = ksh(PROFIT_BF); $("p-total").textContent = ksh(tp);
     $("p-milk").textContent = ksh(c.milkProfit); $("p-egg").textContent = ksh(c.eggProfit);
     $("p-coll").textContent = ksh(c.coll); $("p-exp").textContent = ksh(c.costs);
     $("warn-sold").hidden = !(c.stock < -0.0001);
@@ -1010,12 +1016,12 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       t.eggIn += d.e.eggIn; t.eggSold += d.e.eggSold; t.coll += d.c.coll; t.paid += d.c.paid; t.rent += d.e.rent; t.elec += d.e.elec; t.papers += d.e.papers;
       t.costs += d.c.costs; t.milkProfit += d.c.milkProfit; t.eggProfit += d.c.eggProfit; t.profit += d.c.profit; t.cash += d.c.cash;
     });
-    return { pre: pre, days: days, t: t, openBal: opening + before };
+    return { pre: pre, days: days, t: t, openBal: opening + before, bf: (pre && PERIOD_FROM.indexOf(pre) === 0) ? PROFIT_BF : 0 };
   }
   function renderReports() {
     if (!rep || !$("rep-month")) return;
     var r = repData(), t = r.t;
-    $("rp-profit").textContent = ksh(t.profit); $("rp-profit").className = "bigfig " + sgn(t.profit);
+    $("rp-profit").textContent = ksh(t.profit + r.bf); $("rp-profit").className = "bigfig " + sgn(t.profit + r.bf);
     $("rp-sold").textContent = litres(t.sold); $("rp-coll").textContent = ksh(t.coll);
     $("rp-paid").textContent = ksh(t.paid); $("rp-exp").textContent = ksh(t.costs);
     $("rep-note").textContent = !r.pre ? "Choose a " + rep.mode + " to see the totals." : r.days.length ? r.days.length + (r.days.length === 1 ? " day" : " days") + " with records in this period." : "No records in this period yet.";
@@ -1050,7 +1056,8 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       ["Milk profit", { t: "n", v: t.milkProfit, z: M }],
       ["Egg profit", { t: "n", v: t.eggProfit, z: M }],
       ["Less: expenses", { t: "n", v: t.costs, z: M }],
-      ["Net profit", { t: "n", v: t.milkProfit + t.eggProfit - t.costs, z: M, f: "B13+B14-B15" }], [],
+      ["Profit brought forward", { t: "n", v: r.bf, z: M }],
+      ["Net profit", { t: "n", v: t.milkProfit + t.eggProfit - t.costs + r.bf, z: M, f: "B13+B14-B15+B16" }], [],
       ["Quantities", ""],
       ["Milk in (L)", { t: "n", v: t.milkIn, z: L }],
       ["Fresh milk sold (L)", { t: "n", v: t.fresh, z: L }],
