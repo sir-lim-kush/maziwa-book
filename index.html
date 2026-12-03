@@ -340,6 +340,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       </div>
       <div class="hint"><span><span class="em">📥</span> Brought from yesterday</span><b id="carry">0 L</b></div>
       <div class="hint"><span><span class="em">📦</span> In stock after sales</span><b id="stock-now">0 L</b></div>
+      <div class="hint"><span><span class="em">🤲</span> Given to charity (daily)</span><b id="charity-now">0 L</b></div>
       <div id="warn-sold" class="warn" hidden>Milk sold is more than the milk you had. Check the litres.</div>
       <div class="hint"><span>Record milk in when it arrives and milk sold as you sell. The left over works itself out.</span></div>
     </section>
@@ -553,7 +554,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   function num(v) { var n = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isFinite(n) ? n : 0; }
   function money(n) { var r = Math.round(n); return (r < 0 ? "-" : "") + Math.abs(r).toLocaleString("en-US"); }
   function ksh(n) { var r = Math.round(n); return (r < 0 ? "-" : "") + "KSh " + Math.abs(r).toLocaleString("en-US"); }
-  function litres(n) { var r = Math.round(n * 10) / 10; return r.toLocaleString("en-US", { maximumFractionDigits: 1 }) + " L"; }
+  function litres(n) { var r = Math.round(n * 100) / 100; return r.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " L"; }
   function trays(n) { return String(Math.round(n * 10) / 10); }
   function sgn(n) { return n > 0 ? "pos" : n < 0 ? "neg" : ""; }
   function wavg(a, wa, b, wb) {
@@ -562,14 +563,16 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     var n = (a > 0 ? 1 : 0) + (b > 0 ? 1 : 0);
     return n ? (a + b) / n : 0;
   }
-  function clean(o) {
+  var CHARITY_L = 0.75, CHARITY_FROM = "2026-12-03";   // litres given to charity each day, counted from this date
+  function clean(o, key) {
+    var chDef = (key && key >= CHARITY_FROM) ? CHARITY_L : 0;
     var am = o.inAm != null ? num(o.inAm) : num(o.milkIn), pm = num(o.inPm);
     var bAm = o.buyAm != null ? num(o.buyAm) : num(o.buy), bPm = o.buyPm != null ? num(o.buyPm) : num(o.buy);
     var sAm = o.sellAm != null ? num(o.sellAm) : num(o.sell), sPm = o.sellPm != null ? num(o.sellPm) : num(o.sell);
     return { inAm: am, inPm: pm, milkIn: am + pm, buyAm: bAm, buyPm: bPm, sellAm: sAm, sellPm: sPm,
       buy: wavg(bAm, am, bPm, pm), sell: wavg(sAm, am, sPm, pm), remaining: num(o.remaining), open: !!o.open, soldAm: num(o.soldAm), soldPm: num(o.soldPm), legacy: o.soldAm == null && o.soldPm == null,
       lala: num(o.lala), lalaSold: num(o.lalaSold), lalaLegacy: o.lalaSold == null, lalaPrice: num(o.lalaPrice), rent: num(o.rent), elec: num(o.elec), papers: num(o.papers),
-      eggIn: num(o.eggIn), eggBuy: num(o.eggBuy), eggSold: num(o.eggSold), eggSell: num(o.eggSell) };
+      eggIn: num(o.eggIn), eggBuy: num(o.eggBuy), eggSold: num(o.eggSold), eggSell: num(o.eggSell), charity: o.charity != null ? num(o.charity) : chDef };
   }
   function toast(msg) {
     var t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -598,7 +601,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
       r.fresh = e.soldAm + e.soldPm; r.lala = lsq; r.sold = r.fresh + lsq;
       r.milkColl = e.soldAm * e.sellAm + e.soldPm * e.sellPm + lsq * e.lalaPrice;
       r.milkProfit = e.soldAm * (e.sellAm - e.buy) + e.soldPm * (e.sellPm - e.buy) + lsq * (e.lalaPrice - e.buy);
-      r.stock = carry + e.milkIn - r.fresh; r.out = r.stock - e.lala;
+      r.stock = carry + e.milkIn - r.fresh; r.charity = Math.min(e.charity || 0, Math.max(0, r.stock - e.lala)); r.out = r.stock - e.lala - r.charity;
     }
     r.coll = r.milkColl + eggColl; r.paid = milkPaid + eggPaid;
     r.profit = r.milkProfit + eggProfit - costs; r.cash = r.coll - r.paid - costs;
@@ -607,7 +610,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   function allDays() {
     var carry = 0, eCarry = 0, lCarry = 0;
     return sortedKeys().map(function (k) {
-      var e = clean(entries[k]), c = calc(e, carry, eCarry, lCarry), d = { key: k, e: e, c: c };
+      var e = clean(entries[k], k), c = calc(e, carry, eCarry, lCarry), d = { key: k, e: e, c: c };
       carry = Math.max(0, c.out); eCarry = Math.max(0, c.eggOut); lCarry = Math.max(0, c.lalaOut);
       return d;
     });
@@ -672,7 +675,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     }
     disarm(); refreshForm();
   }
-  function savedBase(key) { return entries[key] ? clean(entries[key]) : clean({ soldAm: 0, soldPm: 0, lalaSold: 0 }); }
+  function savedBase(key) { return entries[key] ? clean(entries[key], key) : clean({ soldAm: 0, soldPm: 0, lalaSold: 0 }, key); }
   function wp(oa, ow, na, nw) { var w = ow + nw; return w > 0 ? Math.round((oa * ow + na * nw) / w * 100) / 100 : (na || oa); }
   function mergeDay(b, t, need) {
     var m = {}; for (var k in b) m[k] = b[k];
@@ -700,7 +703,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   function refreshForm() {
     var key = curKey(), saved = !!entries[key], isToday = !editingKey;
     var live = !editingKey;
-    var cs = carriesFor(key), e = live ? savedBase(key) : clean(formData()), c = calc(e, cs.m, cs.g, cs.l);
+    var cs = carriesFor(key), e = live ? savedBase(key) : clean(formData(), key), c = calc(e, cs.m, cs.g, cs.l);
     var when = isToday ? "Today" : dayLabel(key);
     $("day-name").textContent = dayLabel(key);
     $("exp-day").textContent = when;
@@ -713,7 +716,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     $("save").innerHTML = '<span class="em">💾</span>Update day';
     $("carry").textContent = litres(cs.m);
     $("carry-out").textContent = litres(Math.max(0, c.out)); $("lala-left").textContent = litres(Math.max(0, c.lalaOut));
-    $("stock-now").textContent = litres(Math.max(0, c.stock));
+    $("stock-now").textContent = litres(Math.max(0, c.stock)); $("charity-now").textContent = litres(c.charity || 0);
     // Today shows milk and egg quantities
     $("hero-label").innerHTML = '<span class="em">🥛</span>' + (isToday ? "Milk sold today" : "Milk sold " + dayLabel(key)) + (c.open ? " · day open" : "");
     $("hero-big").textContent = litres(Math.max(c.sold, 0));
@@ -750,7 +753,7 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
   }
 
   function doSave(message, need) {
-    var key = curKey(), live = !editingKey, d = clean(formData()), cs = carriesFor(key), m, c;
+    var key = curKey(), live = !editingKey, d = clean(formData(), key), cs = carriesFor(key), m, c;
     function stop(msg, el) { toast(msg); if (el) el.focus(); }
     if (need === "exp" && live && d.rent + d.elec + d.papers <= 0) return stop("Type an amount first.", F.rent);
     if (need === "egg" && d.eggIn <= 0) return stop("Type the trays in first.", F.egIn);
@@ -1078,7 +1081,8 @@ body { background: radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(
     var dc = [{ h: "Date", get: function (d) { return d.key; } },
       { h: "Milk in morning (L)", get: function (d) { return d.e.inAm; }, sum: 1, z: L }, { h: "Milk in evening (L)", get: function (d) { return d.e.inPm; }, sum: 1, z: L },
       { h: "Fresh milk sold (L)", get: function (d) { return Math.max(0, d.c.fresh); }, sum: 1, z: L }, { h: "Lala made (L)", get: function (d) { return d.e.lala; }, sum: 1, z: L },
-      { h: "Lala sold (L)", get: function (d) { return d.c.lala; }, sum: 1, z: L }, { h: "Milk left over (L)", get: function (d) { return Math.max(0, d.c.out); }, z: L },
+      { h: "Lala sold (L)", get: function (d) { return d.c.lala; }, sum: 1, z: L }, { h: "Charity (L)", get: function (d) { return d.c.charity || 0; }, sum: 1, z: L },
+      { h: "Milk left over (L)", get: function (d) { return Math.max(0, d.c.out); }, z: L },
       { h: "Egg trays in", get: function (d) { return d.e.eggIn; }, sum: 1, z: T }, { h: "Egg trays sold", get: function (d) { return d.e.eggSold; }, sum: 1, z: T },
       { h: "Egg trays left", get: function (d) { return Math.max(0, d.c.eggOut); }, z: T },
       { h: "Money collected (KSh)", get: function (d) { return d.c.coll; }, sum: 1, z: M }, { h: "Stock bought (KSh)", get: function (d) { return d.c.paid; }, sum: 1, z: M },
